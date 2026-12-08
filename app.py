@@ -106,7 +106,12 @@ def index():
 
 @app.get("/health")
 def health():
-    return jsonify({"status": "ok", "ffmpeg": bool(FFMPEG_DIR or shutil.which("ffmpeg"))})
+    return jsonify({
+        "status": "ok",
+        "ffmpeg": bool(FFMPEG_DIR or shutil.which("ffmpeg")),
+        "deno": bool(shutil.which("deno")),
+        "yt_dlp": yt_dlp.version.__version__,
+    })
 
 
 @app.post("/api/formats")

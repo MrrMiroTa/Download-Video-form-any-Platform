@@ -2,13 +2,17 @@ FROM python:3.12-slim
 
 # FFmpeg is required to merge video+audio and to convert to MP3
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+
+# Deno: JavaScript runtime that yt-dlp needs to solve YouTube's challenges
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Always pull the newest yt-dlp (+ yt-dlp-ejs) when the image is built
+RUN pip install --no-cache-dir -U -r requirements.txt
 
 COPY . .
 RUN mkdir -p /app/downloads

@@ -2,7 +2,7 @@ services:
   - type: web
     name: video-downloader
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: FILE_MAX_AGE_MINUTES

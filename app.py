@@ -137,10 +137,12 @@ def download_media():
         return jsonify({"error": "Please provide a video URL."}), 400
 
     job_id = uuid.uuid4().hex[:8]
-    outtmpl = str(DOWNLOAD_DIR / f"{job_id}_%(title).80s.%(ext)s")
+    # Short temp name (no title): long non-Latin titles break the 255-byte filename limit on Linux
+    outtmpl = str(DOWNLOAD_DIR / f"{job_id}.%(ext)s")
 
     ydl_opts = base_opts()
     ydl_opts["outtmpl"] = outtmpl
+    ydl_opts["restrictfilenames"] = True
 
     if mode == "audio":
         ydl_opts.update({
@@ -166,7 +168,7 @@ def download_media():
             info = ydl.extract_info(url, download=True)
             base_path = Path(ydl.prepare_filename(info))
     except Exception as exc:
-        for leftover in DOWNLOAD_DIR.glob(f"{job_id}_*"):
+        for leftover in DOWNLOAD_DIR.glob(f"{job_id}.*"):
             leftover.unlink(missing_ok=True)
         return jsonify({"error": f"Download failed: {strip_ansi(str(exc))}"}), 400
 
@@ -176,7 +178,7 @@ def download_media():
         final_file = base_path if base_path.exists() else base_path.with_suffix(".mp4")
 
     if not final_file.exists():
-        matches = list(DOWNLOAD_DIR.glob(f"{job_id}_*"))
+        matches = list(DOWNLOAD_DIR.glob(f"{job_id}.*"))
         if not matches:
             return jsonify({"error": "Output file not found after download."}), 500
         final_file = matches[0]
@@ -187,7 +189,7 @@ def download_media():
 
     # Delete the server copy as soon as it has been sent
     def remove_files():
-        for f in DOWNLOAD_DIR.glob(f"{job_id}_*"):
+        for f in DOWNLOAD_DIR.glob(f"{job_id}.*"):
             try:
                 f.unlink(missing_ok=True)
             except OSError:

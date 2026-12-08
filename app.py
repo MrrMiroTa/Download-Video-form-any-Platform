@@ -78,6 +78,10 @@ def base_opts() -> dict:
     if os.environ.get("YTDLP_VERBOSE") == "1":
         # Full yt-dlp debug output goes to the server logs (set YTDLP_VERBOSE=1 on the host)
         opts.update({"quiet": False, "no_warnings": False, "verbose": True})
+    proxy = os.environ.get("PROXY_URL", "").strip()
+    if proxy:
+        # e.g. http://user:pass@host:port  (a residential proxy helps with YouTube blocks)
+        opts["proxy"] = proxy
     if FFMPEG_DIR:
         opts["ffmpeg_location"] = FFMPEG_DIR
     if COOKIES_COPY:

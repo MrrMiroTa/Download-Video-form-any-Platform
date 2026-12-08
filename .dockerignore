@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local secrets and runtime data
+.env
+.env.*
+cookies.txt
+downloads/
+*.log
+
+# Git
+.git/

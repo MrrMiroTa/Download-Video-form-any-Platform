@@ -1,17 +1,22 @@
 import os
 import re
 import shutil
+import socket
 import tempfile
 import threading
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from flask import Flask, jsonify, render_template, request, send_file
 import yt_dlp
 
 app = Flask(__name__)
+
+# Render Free has limited CPU/RAM; allow one yt-dlp operation at a time.
+YTDLP_LOCK = threading.Lock()
 
 BASE_DIR = Path(__file__).resolve().parent
 DOWNLOAD_DIR = Path(os.environ.get("DOWNLOAD_DIR", BASE_DIR / "downloads"))
@@ -89,6 +94,46 @@ def base_opts() -> dict:
     return opts
 
 
+def is_youtube_url(url: str) -> bool:
+    """Return True only for YouTube and its supported subdomains."""
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+
+    return (
+        host == "youtube.com"
+        or host.endswith(".youtube.com")
+        or host == "youtu.be"
+        or host == "youtube-nocookie.com"
+        or host.endswith(".youtube-nocookie.com")
+    )
+
+
+def yt_dlp_options_for_url(url: str, options: dict | None = None) -> dict:
+    """Apply YouTube PO-token settings without changing other extractors."""
+    opts = dict(options if options is not None else base_opts())
+
+    if not is_youtube_url(url):
+        return opts
+
+    extractor_args = dict(opts.get("extractor_args") or {})
+    youtube_args = dict(extractor_args.get("youtube") or {})
+    # mweb is the preferred client for BgUtils PO-token generation. Keep
+    # fallback clients available for videos that do not work with mweb.
+    youtube_args["player_client"] = ["mweb", "tv", "web_safari"]
+    extractor_args["youtube"] = youtube_args
+    opts["extractor_args"] = extractor_args
+
+    # Do not send a personal YouTube login cookie by default from a public
+    # hosted downloader. Set YOUTUBE_USE_COOKIES=1 only when needed.
+    use_youtube_cookies = os.environ.get("YOUTUBE_USE_COOKIES", "0").strip().lower()
+    if use_youtube_cookies not in {"1", "true", "yes"}:
+        opts.pop("cookiefile", None)
+
+    return opts
+
+
 def cleanup_loop():
     """Background thread: remove old files so the disk never fills up."""
     while True:
@@ -113,11 +158,22 @@ def index():
 
 @app.get("/health")
 def health():
+    try:
+        with socket.create_connection(
+            ("127.0.0.1", int(os.environ.get("POT_PORT", "4416"))),
+            timeout=0.3,
+        ):
+            pot_server = True
+    except (OSError, ValueError):
+        pot_server = False
+
     return jsonify({
         "status": "ok",
         "ffmpeg": bool(FFMPEG_DIR or shutil.which("ffmpeg")),
         "deno": bool(shutil.which("deno")),
         "yt_dlp": yt_dlp.version.__version__,
+        "bgutil_pot_server": pot_server,
+        "youtube_player_clients": ["mweb", "tv", "web_safari"],
     })
 
 
@@ -129,11 +185,16 @@ def get_formats():
     if not url:
         return jsonify({"error": "Please provide a video URL."}), 400
 
+    if not YTDLP_LOCK.acquire(blocking=False):
+        return jsonify({"error": "The downloader is busy. Please try again shortly."}), 429
+
     try:
-        with yt_dlp.YoutubeDL(base_opts()) as ydl:
+        with yt_dlp.YoutubeDL(yt_dlp_options_for_url(url)) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as exc:
         return jsonify({"error": f"Could not inspect URL: {strip_ansi(str(exc))}"}), 400
+    finally:
+        YTDLP_LOCK.release()
 
     heights = set()
     for fmt in info.get("formats") or []:
@@ -187,14 +248,19 @@ def download_media():
                 pass
         ydl_opts.update({"format": fmt_selector, "merge_output_format": "mp4"})
 
+    if not YTDLP_LOCK.acquire(blocking=False):
+        return jsonify({"error": "The downloader is busy. Please try again shortly."}), 429
+
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(yt_dlp_options_for_url(url, ydl_opts)) as ydl:
             info = ydl.extract_info(url, download=True)
             base_path = Path(ydl.prepare_filename(info))
     except Exception as exc:
         for leftover in DOWNLOAD_DIR.glob(f"{job_id}.*"):
             leftover.unlink(missing_ok=True)
         return jsonify({"error": f"Download failed: {strip_ansi(str(exc))}"}), 400
+    finally:
+        YTDLP_LOCK.release()
 
     if mode == "audio":
         final_file = base_path.with_suffix(".mp3")

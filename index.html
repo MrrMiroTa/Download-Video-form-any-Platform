@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grab — Video & Audio Downloader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0a0b10;
+      --surface: rgba(255, 255, 255, 0.05);
+      --surface-strong: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.10);
+      --text: #f4f5f9;
+      --muted: #9aa0b4;
+      --accent: #7c5cff;
+      --accent-2: #3dd6f5;
+      --danger: #ff7b8a;
+      --ok: #5be3a4;
+      --radius: 20px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body { margin: 0; min-height: 100%; }
+
+    body {
+      font-family: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 48px 16px 64px;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    /* soft ambient glow */
+    body::before, body::after {
+      content: "";
+      position: fixed;
+      width: 520px; height: 520px;
+      border-radius: 50%;
+      filter: blur(120px);
+      opacity: 0.35;
+      z-index: 0;
+      pointer-events: none;
+    }
+    body::before { background: var(--accent); top: -160px; left: -120px; }
+    body::after  { background: var(--accent-2); bottom: -200px; right: -140px; opacity: 0.22; }
+
+    .app { position: relative; z-index: 1; width: 100%; max-width: 560px; }
+
+    header { text-align: center; margin-bottom: 28px; }
+
+    .logo {
+      width: 52px; height: 52px;
+      margin: 0 auto 18px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center;
+      box-shadow: 0 12px 32px rgba(124, 92, 255, 0.45);
+    }
+    .logo svg { width: 26px; height: 26px; stroke: #fff; }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(2rem, 6vw, 2.8rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+    .subtitle { margin: 0; color: var(--muted); font-size: 1rem; line-height: 1.6; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      padding: 24px;
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+    }
+
+    /* URL input */
+    .url-field {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 6px 6px 6px 16px;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .url-field:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px rgba(124, 92, 255, 0.18);
+    }
+    .url-field svg { width: 18px; height: 18px; stroke: var(--muted); flex-shrink: 0; }
+    .url-field input {
+      flex: 1; min-width: 0;
+      background: transparent; border: none; outline: none;
+      color: var(--text); font: inherit; font-size: 0.95rem;
+      padding: 12px 0;
+    }
+    .url-field input::placeholder { color: #666c82; }
+
+    button { font: inherit; cursor: pointer; border: none; }
+    button:focus-visible, select:focus-visible, .chip:focus-within {
+      outline: 2px solid var(--accent-2); outline-offset: 2px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #5a7bff);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.95rem;
+      padding: 12px 20px;
+      border-radius: 12px;
+      transition: transform .15s, filter .2s, box-shadow .2s;
+      box-shadow: 0 8px 24px rgba(124, 92, 255, 0.35);
+      white-space: nowrap;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+    .btn-primary:active:not(:disabled) { transform: translateY(0); }
+    .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+
+    .btn-block { width: 100%; padding: 16px; font-size: 1rem; border-radius: 16px; margin-top: 20px; }
+
+    .platforms {
+      display: flex; flex-wrap: wrap; gap: 8px;
+      margin-top: 16px;
+    }
+    .platform {
+      font-size: 0.8rem; font-weight: 600; color: var(--muted);
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+
+    /* Result panel */
+    #meta { display: none; margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--border); }
+    #meta.show { display: block; animation: reveal .4s ease both; }
+    @keyframes reveal { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+    .preview {
+      display: flex; gap: 14px; align-items: center;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 10px;
+    }
+    .thumb {
+      width: 112px; aspect-ratio: 16 / 9; flex-shrink: 0;
+      border-radius: 10px; background: rgba(255,255,255,0.06);
+      overflow: hidden;
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .preview-text { min-width: 0; }
+    #videoTitle {
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; font-weight: 700; font-size: 0.95rem; line-height: 1.4;
+    }
+    #platformBadge {
+      display: inline-block; margin-top: 6px;
+      font-size: 0.75rem; font-weight: 600; color: var(--accent-2);
+    }
+
+    .section-label {
+      margin: 22px 0 10px; font-size: 0.85rem; font-weight: 600; color: var(--muted);
+    }
+
+    /* segmented control */
+    .segmented {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+      background: rgba(0,0,0,0.35); border: 1px solid var(--border);
+      padding: 4px; border-radius: 14px;
+    }
+    .segmented input { position: absolute; opacity: 0; pointer-events: none; }
+    .segmented label {
+      text-align: center; padding: 11px 8px; border-radius: 10px;
+      font-weight: 600; font-size: 0.9rem; color: var(--muted);
+      cursor: pointer; transition: background .2s, color .2s;
+    }
+    .segmented input:checked + label { background: var(--surface-strong); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+    .segmented input:focus-visible + label { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+    /* quality chips */
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip input { position: absolute; opacity: 0; pointer-events: none; }
+    .chip span {
+      display: inline-block; padding: 9px 16px; border-radius: 999px;
+      font-size: 0.88rem; font-weight: 600; color: var(--muted);
+      background: var(--surface); border: 1px solid var(--border);
+      cursor: pointer; transition: all .2s;
+    }
+    .chip span:hover { color: var(--text); }
+    .chip input:checked + span {
+      color: #fff; border-color: transparent;
+      background: linear-gradient(135deg, var(--accent), #5a7bff);
+      box-shadow: 0 6px 18px rgba(124, 92, 255, 0.35);
+    }
+    .chip input:focus-visible + span { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+    /* status */
+    #status {
+      display: none; align-items: center; gap: 10px;
+      margin-top: 18px; padding: 12px 14px; border-radius: 12px;
+      font-size: 0.9rem; line-height: 1.4;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    #status.show { display: flex; }
+    #status.error { color: var(--danger); border-color: rgba(255, 123, 138, 0.35); background: rgba(255, 123, 138, 0.08); }
+    #status.success { color: var(--ok); border-color: rgba(91, 227, 164, 0.35); background: rgba(91, 227, 164, 0.08); }
+
+    .spinner {
+      width: 16px; height: 16px; flex-shrink: 0;
+      border: 2px solid rgba(255,255,255,0.2); border-top-color: var(--accent-2);
+      border-radius: 50%; animation: spin .7s linear infinite; display: none;
+    }
+    #status.loading .spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    footer { text-align: center; margin-top: 24px; font-size: 0.8rem; color: #6c7288; line-height: 1.6; }
+
+    @media (max-width: 480px) {
+      body { padding-top: 32px; }
+      .card { padding: 16px; border-radius: 22px; }
+      .url-field { flex-wrap: wrap; padding: 10px; }
+      .url-field input { flex-basis: calc(100% - 30px); }
+      .url-field .btn-primary { width: 100%; }
+      .thumb { width: 88px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14" />
+        </svg>
+      </div>
+      <h1>Save any video or audio</h1>
+      <p class="subtitle">Paste a link, pick a quality, and download it as MP4 or MP3.</p>
+    </header>
+
+    <section class="card">
+      <div class="url-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13a5 5 0 007.07 0l3-3a5 5 0 00-7.07-7.07l-1.5 1.5" />
+          <path d="M14 11a5 5 0 00-7.07 0l-3 3a5 5 0 007.07 7.07l1.5-1.5" />
+        </svg>
+        <input id="url" type="url" placeholder="Paste a video link" aria-label="Video URL" autocomplete="off" />
+        <button id="inspectBtn" class="btn-primary" type="button" onclick="fetchFormats()">Get qualities</button>
+      </div>
+
+      <div class="platforms" aria-label="Supported platforms">
+        <span class="platform">YouTube</span>
+        <span class="platform">Facebook</span>
+        <span class="platform">Instagram</span>
+        <span class="platform">TikTok</span>
+      </div>
+
+      <div id="meta">
+        <div class="preview">
+          <div class="thumb" id="thumbWrap"></div>
+          <div class="preview-text">
+            <div id="videoTitle"></div>
+            <span id="platformBadge"></span>
+          </div>
+        </div>
+
+        <p class="section-label">Format</p>
+        <div class="segmented" role="radiogroup" aria-label="Format type">
+          <input type="radio" name="mode" id="mode-video" value="video" checked onchange="toggleQuality()" />
+          <label for="mode-video">Video · MP4</label>
+          <input type="radio" name="mode" id="mode-audio" value="audio" onchange="toggleQuality()" />
+          <label for="mode-audio">Audio · MP3</label>
+        </div>
+
+        <div id="qualityBox">
+          <p class="section-label">Quality</p>
+          <div class="chips" id="quality" role="radiogroup" aria-label="Video quality"></div>
+        </div>
+
+        <button id="downloadBtn" class="btn-primary btn-block" type="button" onclick="downloadMedia()">Download</button>
+      </div>
+
+      <div id="status" role="status" aria-live="polite">
+        <span class="spinner"></span>
+        <span id="statusText"></span>
+      </div>
+    </section>
+
+    <footer>
+      Only download content you have the right to save, and follow each platform's terms.
+    </footer>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(msg, type = "info") {
+      const el = $("status");
+      el.className = "show " + type;
+      $("statusText").textContent = msg;
+    }
+
+    function clearStatus() { $("status").className = ""; }
+
+    function getMode() {
+      return document.querySelector('input[name="mode"]:checked').value;
+    }
+
+    function getQuality() {
+      const checked = document.querySelector('input[name="quality"]:checked');
+      return checked ? checked.value : "best";
+    }
+
+    function toggleQuality() {
+      $("qualityBox").style.display = getMode() === "video" ? "block" : "none";
+    }
+
+    function renderQualities(heights) {
+      const box = $("quality");
+      box.innerHTML = "";
+      const options = [{ value: "best", label: "Best" }]
+        .concat((heights || []).map((h) => ({ value: String(h), label: h + "p" })));
+
+      options.forEach((opt, i) => {
+        const label = document.createElement("label");
+        label.className = "chip";
+
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = "quality";
+        input.value = opt.value;
+        if (i === 0) input.checked = true;
+
+        const span = document.createElement("span");
+        span.textContent = opt.label;
+
+        label.append(input, span);
+        box.appendChild(label);
+      });
+    }
+
+    async function fetchFormats() {
+      const url = $("url").value.trim();
+      if (!url) return setStatus("Paste a video link first.", "error");
+
+      const btn = $("inspectBtn");
+      btn.disabled = true;
+      $("meta").classList.remove("show");
+      setStatus("Looking up available qualities…", "loading");
+
+      try {
+        const res = await fetch("/api/formats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Couldn't load this video.");
+
+        $("videoTitle").textContent = data.title;
+        $("platformBadge").textContent = data.platform;
+
+        const thumbWrap = $("thumbWrap");
+        thumbWrap.innerHTML = "";
+        if (data.thumbnail) {
+          const img = document.createElement("img");
+          img.src = data.thumbnail;
+          img.alt = "Video thumbnail";
+          img.referrerPolicy = "no-referrer";
+          thumbWrap.appendChild(img);
+        }
+
+        renderQualities(data.qualities);
+        toggleQuality();
+        $("meta").classList.add("show");
+        clearStatus();
+      } catch (err) {
+        setStatus(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function downloadMedia() {
+      const url = $("url").value.trim();
+      const mode = getMode();
+      const quality = getQuality();
+      const btn = $("downloadBtn");
+
+      btn.disabled = true;
+      setStatus("Downloading and processing. This can take a moment…", "loading");
+
+      try {
+        const res = await fetch("/api/download", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, mode, quality })
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || "Download failed.");
+        }
+
+        const blob = await res.blob();
+        // File name = local date and time, e.g. 2026-12-08_12-45-30.mp4
+        const pad = (n) => String(n).padStart(2, "0");
+        const now = new Date();
+        const stamp = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
+          "_" + pad(now.getHours()) + "-" + pad(now.getMinutes()) + "-" + pad(now.getSeconds());
+        const filename = stamp + (mode === "audio" ? ".mp3" : ".mp4");
+
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+
+        setStatus("Saved " + filename, "success");
+      } catch (err) {
+        setStatus(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    $("url").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") fetchFormats();
+    });
+  </script>
+</body>
+</html>

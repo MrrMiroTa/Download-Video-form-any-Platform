@@ -1,6 +1,7 @@
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -21,6 +22,17 @@ FILE_MAX_AGE_MINUTES = int(os.environ.get("FILE_MAX_AGE_MINUTES", "30"))
 
 # Optional: path to a cookies.txt (Netscape format) to help with blocked / age-restricted videos
 COOKIES_FILE = os.environ.get("COOKIES_FILE", "")
+# yt-dlp writes back to the cookies file, but hosts like Render mount secret files read-only,
+# so work from a writable copy.
+COOKIES_COPY = ""
+if COOKIES_FILE and Path(COOKIES_FILE).is_file():
+    try:
+        COOKIES_COPY = str(Path(tempfile.gettempdir()) / "yt_cookies.txt")
+        shutil.copyfile(COOKIES_FILE, COOKIES_COPY)
+        print("Cookies file loaded.")
+    except Exception as exc:
+        print(f"Could not copy cookies file: {exc}")
+        COOKIES_COPY = ""
 
 
 # ---------------------------------------------------------------- helpers
@@ -65,8 +77,8 @@ def base_opts() -> dict:
     }
     if FFMPEG_DIR:
         opts["ffmpeg_location"] = FFMPEG_DIR
-    if COOKIES_FILE and Path(COOKIES_FILE).is_file():
-        opts["cookiefile"] = COOKIES_FILE
+    if COOKIES_COPY:
+        opts["cookiefile"] = COOKIES_COPY
     return opts
 
 

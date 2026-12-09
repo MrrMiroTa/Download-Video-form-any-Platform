@@ -94,6 +94,7 @@ def base_opts() -> dict:
     return opts
 
 
+<<<<<<< HEAD
 def is_youtube_url(url: str) -> bool:
     """Return True only for YouTube and its supported subdomains."""
     try:
@@ -132,6 +133,12 @@ def yt_dlp_options_for_url(url: str, options: dict | None = None) -> dict:
         opts.pop("cookiefile", None)
 
     return opts
+=======
+# Background jobs registry (defined before the cleanup thread starts)
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+JOB_ID_RE = re.compile(r"^[0-9a-f]{8}$")
+>>>>>>> 4e8bf8c (background download jobs)
 
 
 def cleanup_loop():
@@ -142,6 +149,9 @@ def cleanup_loop():
             for f in DOWNLOAD_DIR.iterdir():
                 if f.is_file() and f.stat().st_mtime < cutoff:
                     f.unlink(missing_ok=True)
+            with JOBS_LOCK:
+                for jid in [j for j, v in JOBS.items() if v.get("created", 0) < cutoff]:
+                    JOBS.pop(jid, None)
         except Exception as exc:
             print(f"Cleanup error: {exc}")
         time.sleep(300)
@@ -211,17 +221,16 @@ def get_formats():
     })
 
 
-@app.post("/api/download")
-def download_media():
-    data = request.get_json(silent=True) or {}
-    url = (data.get("url") or "").strip()
-    mode = data.get("mode", "video")      # "video" or "audio"
-    quality = data.get("quality", "best")  # "best", "1080", "720", ...
+# Background jobs: the file is prepared in a thread, the browser polls for status,
+# then downloads the finished file directly (no big blob held in browser memory).
 
-    if not url:
-        return jsonify({"error": "Please provide a video URL."}), 400
 
-    job_id = uuid.uuid4().hex[:8]
+def set_job(job_id, **fields):
+    with JOBS_LOCK:
+        JOBS.setdefault(job_id, {}).update(fields)
+
+
+def run_job(job_id, url, mode, quality):
     # Short temp name (no title): long non-Latin titles break the 255-byte filename limit on Linux
     outtmpl = str(DOWNLOAD_DIR / f"{job_id}.%(ext)s")
 
@@ -255,27 +264,75 @@ def download_media():
         with yt_dlp.YoutubeDL(yt_dlp_options_for_url(url, ydl_opts)) as ydl:
             info = ydl.extract_info(url, download=True)
             base_path = Path(ydl.prepare_filename(info))
+
+        if mode == "audio":
+            final_file = base_path.with_suffix(".mp3")
+        else:
+            final_file = base_path if base_path.exists() else base_path.with_suffix(".mp4")
+
+        if not final_file.exists():
+            matches = [m for m in DOWNLOAD_DIR.glob(f"{job_id}.*")]
+            if not matches:
+                raise RuntimeError("Output file not found after download.")
+            final_file = matches[0]
+
+        set_job(job_id, status="done", file=str(final_file), ext=final_file.suffix)
     except Exception as exc:
         for leftover in DOWNLOAD_DIR.glob(f"{job_id}.*"):
             leftover.unlink(missing_ok=True)
+<<<<<<< HEAD
         return jsonify({"error": f"Download failed: {strip_ansi(str(exc))}"}), 400
     finally:
         YTDLP_LOCK.release()
+=======
+        set_job(job_id, status="error", error=f"Download failed: {strip_ansi(str(exc))}")
+>>>>>>> 4e8bf8c (background download jobs)
 
-    if mode == "audio":
-        final_file = base_path.with_suffix(".mp3")
-    else:
-        final_file = base_path if base_path.exists() else base_path.with_suffix(".mp4")
 
-    if not final_file.exists():
-        matches = list(DOWNLOAD_DIR.glob(f"{job_id}.*"))
-        if not matches:
-            return jsonify({"error": "Output file not found after download."}), 500
-        final_file = matches[0]
+@app.post("/api/start")
+def start_download():
+    data = request.get_json(silent=True) or {}
+    url = (data.get("url") or "").strip()
+    mode = data.get("mode", "video")       # "video" or "audio"
+    quality = data.get("quality", "best")  # "best", "1080", "720", ...
 
-    # File name = download date and time, e.g. 2026-12-08_12-45-30.mp4
-    safe_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S") + final_file.suffix
-    response = send_file(final_file, as_attachment=True, download_name=safe_name)
+    if not url:
+        return jsonify({"error": "Please provide a video URL."}), 400
+
+    job_id = uuid.uuid4().hex[:8]
+    set_job(job_id, status="working", created=time.time())
+    threading.Thread(target=run_job, args=(job_id, url, mode, quality), daemon=True).start()
+    return jsonify({"job_id": job_id})
+
+
+@app.get("/api/status/<job_id>")
+def job_status(job_id):
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"status": "error", "error": "Invalid job."}), 400
+    with JOBS_LOCK:
+        job = dict(JOBS.get(job_id) or {})
+    if not job:
+        return jsonify({"status": "error", "error": "Job not found. Please try again."}), 404
+    return jsonify({"status": job["status"], "error": job.get("error")})
+
+
+@app.get("/api/file/<job_id>")
+def job_file(job_id):
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"error": "Invalid job."}), 400
+    with JOBS_LOCK:
+        job = dict(JOBS.get(job_id) or {})
+    if job.get("status") != "done" or not Path(job.get("file", "")).exists():
+        return jsonify({"error": "File is not ready or has expired."}), 404
+
+    ext = job.get("ext", ".mp4")
+    # Name comes from the browser's local time; fall back to server time
+    name = request.args.get("name", "")
+    if not re.match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$", name):
+        name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    download_name = name + ext
+
+    response = send_file(job["file"], as_attachment=True, download_name=download_name)
 
     # Delete the server copy as soon as it has been sent
     def remove_files():
@@ -284,6 +341,8 @@ def download_media():
                 f.unlink(missing_ok=True)
             except OSError:
                 pass
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
 
     response.call_on_close(remove_files)
     return response

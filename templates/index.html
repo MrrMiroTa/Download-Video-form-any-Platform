@@ -392,44 +392,66 @@
       }
     }
 
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function localStamp() {
+      const pad = (n) => String(n).padStart(2, "0");
+      const d = new Date();
+      return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+        "_" + pad(d.getHours()) + "-" + pad(d.getMinutes()) + "-" + pad(d.getSeconds());
+    }
+
     async function downloadMedia() {
       const url = $("url").value.trim();
       const mode = getMode();
       const quality = getQuality();
       const btn = $("downloadBtn");
+      const started = Date.now();
 
       btn.disabled = true;
-      setStatus("Downloading and processing. This can take a moment…", "loading");
+      setStatus("Preparing your file…", "loading");
 
       try {
-        const res = await fetch("/api/download", {
+        // 1) start the job on the server
+        const startRes = await fetch("/api/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url, mode, quality })
         });
+        const startData = await startRes.json().catch(() => ({}));
+        if (!startRes.ok) throw new Error(startData.error || "Could not start the download.");
+        const jobId = startData.job_id;
 
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || "Download failed.");
+        // 2) poll until the file is ready
+        let failures = 0;
+        while (true) {
+          await sleep(2000);
+          const secs = Math.round((Date.now() - started) / 1000);
+          setStatus("Downloading and processing… " + secs + "s", "loading");
+
+          let data;
+          try {
+            const res = await fetch("/api/status/" + jobId);
+            data = await res.json();
+            failures = 0;
+          } catch (e) {
+            if (++failures >= 5) throw new Error("Lost connection to the server. Please try again.");
+            continue;
+          }
+          if (data.status === "error") throw new Error(data.error || "Download failed.");
+          if (data.status === "done") break;
         }
 
-        const blob = await res.blob();
-        // File name = local date and time, e.g. 2026-12-08_12-45-30.mp4
-        const pad = (n) => String(n).padStart(2, "0");
-        const now = new Date();
-        const stamp = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
-          "_" + pad(now.getHours()) + "-" + pad(now.getMinutes()) + "-" + pad(now.getSeconds());
-        const filename = stamp + (mode === "audio" ? ".mp3" : ".mp4");
-
+        // 3) hand the finished file to the browser's own download manager
+        const name = localStamp();
         const link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.download = filename;
+        link.href = "/api/file/" + jobId + "?name=" + encodeURIComponent(name);
+        link.download = "";
         document.body.appendChild(link);
         link.click();
         link.remove();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 
-        setStatus("Saved " + filename, "success");
+        setStatus("Your download has started (" + name + (mode === "audio" ? ".mp3" : ".mp4") + ").", "success");
       } catch (err) {
         setStatus(err.message, "error");
       } finally {
